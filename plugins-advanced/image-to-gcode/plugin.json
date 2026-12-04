@@ -1,0 +1,11 @@
+{
+  "id": "imageToGcode",
+  "name": "Image to G-code",
+  "folder": "image-to-gcode",
+  "version": "1.0.0",
+  "description": "Drop an image, threshold it, preview contours, generate and run G-code drawing.",
+  "icon": "✏️",
+  "tools": [],
+  "widgets": [],
+  "navButtons": []
+}

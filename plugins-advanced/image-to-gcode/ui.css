@@ -1,0 +1,19 @@
+#itgPanel .input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+#itgPanel .input-group label {
+  font-size: 9px;
+  color: var(--text-general);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+#itgPanel .input-group input {
+  background: var(--app-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--coordinates-color);
+  font-size: 11px;
+  padding: 3px 6px;
+}

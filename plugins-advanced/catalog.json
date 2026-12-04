@@ -7,5 +7,14 @@
     "author": "Hugo Le Guenno",
     "folder": "gamepad-advanced",
     "files": ["plugin.json", "bridge.js", "ui.js", "ui.css", "action-mapper.js", "canvas-patches.js", "continuous-move.js", "gamepad-input.js", "key-directions.js"]
+  },
+  {
+    "id": "imageToGcode",
+    "name": "Image to G-code",
+    "version": "1.0.0",
+    "description": "Drop an image, threshold, preview contours, generate and run G-code drawing.",
+    "author": "Hugo Le Guenno",
+    "folder": "image-to-gcode",
+    "files": ["plugin.json", "bridge.js", "ui.js", "ui.css"]
   }
 ]
