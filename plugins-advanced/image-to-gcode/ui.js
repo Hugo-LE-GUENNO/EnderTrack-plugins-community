@@ -47,6 +47,14 @@ class ImageToGcodePluginUI {
         <label>Threshold <span id="itgThreshVal" style="color:var(--coordinates-color);">128</span></label>
         <input type="range" id="itgThresh" min="0" max="255" value="128" style="width:100%;">
       </div>
+      <div style="display:flex; gap:12px;">
+        <label style="font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+          <input type="checkbox" id="itgInvert"> Invert
+        </label>
+        <label style="font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+          <input type="checkbox" id="itgContoursOnly" checked> Contours only
+        </label>
+      </div>
 
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
         <div class="input-group"><label>Width on stage (mm)</label><input type="number" id="itgWidthMm" value="50" step="1" min="1"></div>
@@ -110,9 +118,11 @@ class ImageToGcodePluginUI {
     slider.oninput  = () => { root.querySelector('#itgThreshVal').textContent = slider.value; if (this._img) this._updateThreshold(); };
     slider.onchange = () => { if (this._img) this._updatePreview(); };
 
-    root.querySelector('#itgEpsilon').oninput  = () => { if (this._img) this._updatePreview(); };
-    root.querySelector('#itgMinArea').oninput   = () => { if (this._img) this._updatePreview(); };
-    root.querySelector('#itgWidthMm').oninput   = () => { if (this._img) this._updateOverlay(); };
+    root.querySelector('#itgEpsilon').oninput      = () => { if (this._img) this._updatePreview(); };
+    root.querySelector('#itgMinArea').oninput       = () => { if (this._img) this._updatePreview(); };
+    root.querySelector('#itgWidthMm').oninput       = () => { if (this._img) this._updateOverlay(); };
+    root.querySelector('#itgInvert').onchange       = () => { if (this._img) this._updatePreview(); };
+    root.querySelector('#itgContoursOnly').onchange = () => { if (this._img) this._updatePreview(); };
     root.querySelector('#itgBtnGenerate').onclick = () => this._generate();
   }
 
@@ -150,23 +160,30 @@ class ImageToGcodePluginUI {
   // ── Preview ──────────────────────────────────────────────────────────────────
 
   _getBinary() {
-    const thresh = parseInt(document.getElementById('itgThresh').value);
+    const thresh  = parseInt(document.getElementById('itgThresh').value);
+    const invert  = document.getElementById('itgInvert')?.checked;
     const { data, width: w, height: h } = this._img;
     const binary = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++)
-      binary[i] = (0.299*data[i*4] + 0.587*data[i*4+1] + 0.114*data[i*4+2]) < thresh ? 1 : 0;
+    for (let i = 0; i < w * h; i++) {
+      const gray = 0.299*data[i*4] + 0.587*data[i*4+1] + 0.114*data[i*4+2];
+      binary[i] = (gray < thresh) ^ invert ? 1 : 0;
+    }
     return binary;
   }
 
   _renderBinary(binary) {
+    const invert = document.getElementById('itgInvert')?.checked;
+    const contoursOnly = document.getElementById('itgContoursOnly')?.checked;
     const { width: w, height: h } = this._img;
     const cThresh = document.getElementById('itgCanvasThresh');
     const ctx = cThresh.getContext('2d');
     const imgData = ctx.createImageData(w, h);
     for (let i = 0; i < w * h; i++) {
-      const v = binary[i] ? 255 : 0;
+      let on = binary[i] ? 1 : 0;
+      if (invert) on = 1 - on;
+      const v = contoursOnly ? 0 : (on ? 255 : 0);
       imgData.data[i*4] = imgData.data[i*4+1] = imgData.data[i*4+2] = v;
-      imgData.data[i*4+3] = 255;
+      imgData.data[i*4+3] = contoursOnly ? 0 : 255;
     }
     ctx.putImageData(imgData, 0, 0);
     return ctx;
