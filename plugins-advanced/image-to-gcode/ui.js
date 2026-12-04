@@ -13,13 +13,40 @@ class ImageToGcodePluginUI {
   init() {
     const tabs = window.EnderTrack?.Tabs;
     if (!tabs) return;
-    tabs.addPluginTab({ id: this._tabId, displayName: 'Img→G', icon: '✏️' });
-    const content = document.getElementById(`${this._tabId}TabContent`);
-    if (content) { content.innerHTML = this._html(); this._bind(content); }
+
+    // Create button + panel
+    const btn = document.createElement('button');
+    btn.id = `${this._tabId}Tab`;
+    btn.className = 'tab-btn';
+    btn.textContent = '✏️ Img→G';
+    btn.onclick = () => tabs.switchTab(this._tabId);
+
+    const panel = document.createElement('div');
+    panel.id = `${this._tabId}TabContent`;
+    panel.className = 'tab-panel';
+    panel.innerHTML = this._html();
+
+    // Insert into DOM
+    document.querySelector('.tab-system').appendChild(btn);
+    document.querySelector('.tab-content').appendChild(panel);
+
+    // Register in Tabs internal map so switchTab works
+    tabs.pluginTabs.set(this._tabId, {
+      id: this._tabId, name: 'Img→G', icon: '✏️', type: 'plugin',
+      element: btn, content: panel, isActive: false
+    });
+
+    this._bind(panel);
   }
 
   destroy() {
-    window.EnderTrack?.Tabs?.removePluginTab(this._tabId);
+    const tabs = window.EnderTrack?.Tabs;
+    if (tabs) {
+      tabs.pluginTabs.delete(this._tabId);
+      tabs.switchTab('navigation');
+    }
+    document.getElementById(`${this._tabId}Tab`)?.remove();
+    document.getElementById(`${this._tabId}TabContent`)?.remove();
   }
 
   // ── HTML ────────────────────────────────────────────────────────────────────
