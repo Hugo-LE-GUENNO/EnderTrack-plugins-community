@@ -105,7 +105,8 @@ class ImageToGcodePluginUI {
     file.onchange = () => { if (file.files[0]) this._loadImage(file.files[0]); };
 
     const slider = root.querySelector('#itgThresh');
-    slider.oninput = () => { root.querySelector('#itgThreshVal').textContent = slider.value; if (this._img) this._updatePreview(); };
+    slider.oninput  = () => { root.querySelector('#itgThreshVal').textContent = slider.value; if (this._img) this._updateThreshold(); };
+    slider.onchange = () => { if (this._img) this._updatePreview(); };
     root.querySelector('#itgEpsilon').oninput = () => { if (this._img) this._updatePreview(); };
     root.querySelector('#itgMinArea').oninput  = () => { if (this._img) this._updatePreview(); };
     root.querySelector('#itgBtnGenerate').onclick = () => this._generate();
@@ -146,15 +147,36 @@ class ImageToGcodePluginUI {
 
   // ── Preview ──────────────────────────────────────────────────────────────────
 
-  _updatePreview() {
-    const thresh  = parseInt(document.getElementById('itgThresh').value);
-    const minArea = parseFloat(document.getElementById('itgMinArea').value) || 50;
-    const epsilon = parseFloat(document.getElementById('itgEpsilon').value) || 1.5;
+  _getBinary() {
+    const thresh = parseInt(document.getElementById('itgThresh').value);
     const { data, width: w, height: h } = this._img;
-
     const binary = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++)
       binary[i] = (0.299*data[i*4] + 0.587*data[i*4+1] + 0.114*data[i*4+2]) < thresh ? 1 : 0;
+    return binary;
+  }
+
+  // Fast: only redraw threshold image, no contour computation
+  _updateThreshold() {
+    const binary = this._getBinary();
+    const { width: w, height: h } = this._img;
+    const cThresh = document.getElementById('itgCanvasThresh');
+    const ctx = cThresh.getContext('2d');
+    const imgData = ctx.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      const v = binary[i] ? 255 : 0;
+      imgData.data[i*4] = imgData.data[i*4+1] = imgData.data[i*4+2] = v;
+      imgData.data[i*4+3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  // Full: threshold + contours
+  _updatePreview() {
+    const minArea = parseFloat(document.getElementById('itgMinArea').value) || 50;
+    const epsilon = parseFloat(document.getElementById('itgEpsilon').value) || 1.5;
+    const { width: w, height: h } = this._img;
+    const binary = this._getBinary();
 
     this._contours = this._findContours(binary, w, h, minArea, epsilon);
 
@@ -162,7 +184,7 @@ class ImageToGcodePluginUI {
     const ctx = cThresh.getContext('2d');
     const imgData = ctx.createImageData(w, h);
     for (let i = 0; i < w * h; i++) {
-      const v = binary[i] ? 0 : 255;
+      const v = binary[i] ? 255 : 0;
       imgData.data[i*4] = imgData.data[i*4+1] = imgData.data[i*4+2] = v;
       imgData.data[i*4+3] = 255;
     }
