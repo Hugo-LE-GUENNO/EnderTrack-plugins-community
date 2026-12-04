@@ -23,12 +23,13 @@ class ImageToGcodePluginUI {
   // ── Tab button ─────────────────────────────────────────────────────────────
 
   _injectTab() {
-    const tabs = document.querySelector('.tab-bar') || document.querySelector('.tabs');
+    const tabs = document.querySelector('.tab-system');
     if (!tabs) return;
     const btn = document.createElement('button');
     btn.id        = 'itgTab';
     btn.className = 'tab-btn';
-    btn.textContent = '✏️ Draw';
+    btn.textContent = '✏️';
+    btn.title = 'Image to G-code';
     btn.onclick = () => this._showPanel();
     tabs.appendChild(btn);
     this._els.push(btn);
