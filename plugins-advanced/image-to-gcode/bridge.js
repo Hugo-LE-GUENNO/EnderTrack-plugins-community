@@ -2,10 +2,12 @@
 
 class ImageToGcodeBridge {
   constructor() {
-    this._server = () => window.ENDERTRACK_SERVER || 'http://localhost:5000';
+    this._server  = () => window.ENDERTRACK_SERVER || 'http://localhost:5000';
     this._running = false;
     this._paused  = false;
     this._stopReq = false;
+    this._zeroX   = 0;
+    this._zeroY   = 0;
   }
 
   async gcode(cmd) {
@@ -29,6 +31,10 @@ class ImageToGcodeBridge {
   }
 
   async setZero() {
+    // Store current position as origin, then send G92
+    const state = await this.getState().catch(() => ({}));
+    this._zeroX = state.position?.x ?? 0;
+    this._zeroY = state.position?.y ?? 0;
     return this.gcode('G92 X0 Y0');
   }
 
@@ -61,10 +67,10 @@ class ImageToGcodeBridge {
         const line = lines[i];
         if (line.type === 'move') {
           await this.moveZ(zUp, zFeedrate);
-          await this.moveAbs(line.x, line.y, feedrate);
+          await this.moveAbs(this._zeroX + line.x, this._zeroY + line.y, feedrate);
         } else if (line.type === 'draw') {
           await this.moveZ(zDown, zFeedrate);
-          await this.moveAbs(line.x, line.y, feedrate);
+          await this.moveAbs(this._zeroX + line.x, this._zeroY + line.y, feedrate);
         }
 
         onProgress(Math.round((i + 1) / lines.length * 100));

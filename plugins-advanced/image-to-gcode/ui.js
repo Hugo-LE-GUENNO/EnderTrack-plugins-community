@@ -217,14 +217,29 @@ class ImageToGcodePluginUI {
   // ── Overlay ──────────────────────────────────────────────────────────────────
 
   _updateOverlay() {
-    const cThresh = document.getElementById('itgCanvasThresh');
-    if (!cThresh || !this._img) return;
+    if (!this._img) return;
     const overlays = window.EnderTrack?.Overlays;
     if (!overlays) return;
 
     const widthMm  = parseFloat(document.getElementById('itgWidthMm').value) || 50;
     const heightMm = widthMm * (this._img.height / this._img.width);
-    const dataUrl  = cThresh.toDataURL('image/png');
+
+    // Render off-screen: white bg + black contours (always visible as overlay)
+    const { width: w, height: h } = this._img;
+    const off = document.createElement('canvas');
+    off.width = w; off.height = h;
+    const ctx = off.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    // Draw contours in black
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = 1;
+    for (const c of this._contours) {
+      if (!c.points.length) continue;
+      ctx.beginPath(); ctx.moveTo(c.points[0].x, c.points[0].y);
+      for (let i = 1; i < c.points.length; i++) ctx.lineTo(c.points[i].x, c.points[i].y);
+      ctx.closePath(); ctx.stroke();
+    }
+    const dataUrl = off.toDataURL('image/png');
 
     if (this._overlayId != null) {
       const g = overlays._activeGroup();
