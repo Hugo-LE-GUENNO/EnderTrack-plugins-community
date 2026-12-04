@@ -8,6 +8,7 @@ class ImageToGcodePluginUI {
     this._contours   = [];
     this._gcodeLines = [];
     this._els        = [];
+    this._overlayId  = null;
   }
 
   init() {
@@ -16,11 +17,12 @@ class ImageToGcodePluginUI {
   }
 
   destroy() {
+    if (this._overlayId != null) window.EnderTrack?.Overlays?.remove(this._overlayId);
     this._els.forEach(el => el.remove());
     this._els = [];
   }
 
-  // ── Automation panel : image + threshold + params + generate ────────────────
+  // ── Automation panel ────────────────────────────────────────────────────────
 
   _injectAutomation() {
     const zone = document.getElementById('automationPluginZone');
@@ -47,7 +49,7 @@ class ImageToGcodePluginUI {
       </div>
 
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
-        <div class="input-group"><label>Scale (mm/px)</label><input type="number" id="itgScale" value="0.1" step="0.01" min="0.001"></div>
+        <div class="input-group"><label>Width on stage (mm)</label><input type="number" id="itgWidthMm" value="50" step="1" min="1"></div>
         <div class="input-group"><label>Min area (px²)</label><input type="number" id="itgMinArea" value="50" min="1"></div>
         <div class="input-group"><label>Z down (mm)</label><input type="number" id="itgZDown" value="0" step="0.1"></div>
         <div class="input-group"><label>Z up (mm)</label><input type="number" id="itgZUp" value="2" step="0.1"></div>
@@ -64,7 +66,7 @@ class ImageToGcodePluginUI {
     this._bindAutomation(div);
   }
 
-  // ── Nav panel : Set Zero + Run/Pause/Stop + progress ───────────────────────
+  // ── Nav panel ───────────────────────────────────────────────────────────────
 
   _injectNav() {
     const zone = document.getElementById('navPluginZone');
@@ -93,26 +95,26 @@ class ImageToGcodePluginUI {
     this._bindNav(div);
   }
 
-  // ── Bind automation ─────────────────────────────────────────────────────────
+  // ── Bind ────────────────────────────────────────────────────────────────────
 
   _bindAutomation(root) {
     const drop = root.querySelector('#itgDrop');
     const file = root.querySelector('#itgFile');
-    drop.onclick = () => file.click();
+    drop.onclick     = () => file.click();
     drop.ondragover  = (e) => { e.preventDefault(); drop.style.borderColor = 'var(--text-selected)'; };
     drop.ondragleave = ()  => { drop.style.borderColor = 'var(--border)'; };
-    drop.ondrop = (e) => { e.preventDefault(); drop.style.borderColor = 'var(--border)'; if (e.dataTransfer.files[0]) this._loadImage(e.dataTransfer.files[0]); };
-    file.onchange = () => { if (file.files[0]) this._loadImage(file.files[0]); };
+    drop.ondrop      = (e) => { e.preventDefault(); drop.style.borderColor = 'var(--border)'; if (e.dataTransfer.files[0]) this._loadImage(e.dataTransfer.files[0]); };
+    file.onchange    = () => { if (file.files[0]) this._loadImage(file.files[0]); };
 
     const slider = root.querySelector('#itgThresh');
     slider.oninput  = () => { root.querySelector('#itgThreshVal').textContent = slider.value; if (this._img) this._updateThreshold(); };
     slider.onchange = () => { if (this._img) this._updatePreview(); };
-    root.querySelector('#itgEpsilon').oninput = () => { if (this._img) this._updatePreview(); };
-    root.querySelector('#itgMinArea').oninput  = () => { if (this._img) this._updatePreview(); };
+
+    root.querySelector('#itgEpsilon').oninput  = () => { if (this._img) this._updatePreview(); };
+    root.querySelector('#itgMinArea').oninput   = () => { if (this._img) this._updatePreview(); };
+    root.querySelector('#itgWidthMm').oninput   = () => { if (this._img) this._updateOverlay(); };
     root.querySelector('#itgBtnGenerate').onclick = () => this._generate();
   }
-
-  // ── Bind nav ────────────────────────────────────────────────────────────────
 
   _bindNav(root) {
     root.querySelector('#itgBtnZero').onclick   = () => this._setZero();
@@ -129,9 +131,9 @@ class ImageToGcodePluginUI {
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
-        const cOrig = document.getElementById('itgCanvasOrig');
+        const cOrig   = document.getElementById('itgCanvasOrig');
         const cThresh = document.getElementById('itgCanvasThresh');
-        cOrig.width = cThresh.width = img.width;
+        cOrig.width = cThresh.width   = img.width;
         cOrig.height = cThresh.height = img.height;
         const ctx = cOrig.getContext('2d');
         ctx.drawImage(img, 0, 0);
@@ -156,9 +158,7 @@ class ImageToGcodePluginUI {
     return binary;
   }
 
-  // Fast: only redraw threshold image, no contour computation
-  _updateThreshold() {
-    const binary = this._getBinary();
+  _renderBinary(binary) {
     const { width: w, height: h } = this._img;
     const cThresh = document.getElementById('itgCanvasThresh');
     const ctx = cThresh.getContext('2d');
@@ -169,26 +169,23 @@ class ImageToGcodePluginUI {
       imgData.data[i*4+3] = 255;
     }
     ctx.putImageData(imgData, 0, 0);
+    return ctx;
   }
 
-  // Full: threshold + contours
+  // Fast: pixel only, no contours
+  _updateThreshold() {
+    this._renderBinary(this._getBinary());
+  }
+
+  // Full: pixel + contours + overlay
   _updatePreview() {
     const minArea = parseFloat(document.getElementById('itgMinArea').value) || 50;
     const epsilon = parseFloat(document.getElementById('itgEpsilon').value) || 1.5;
     const { width: w, height: h } = this._img;
     const binary = this._getBinary();
-
     this._contours = this._findContours(binary, w, h, minArea, epsilon);
 
-    const cThresh = document.getElementById('itgCanvasThresh');
-    const ctx = cThresh.getContext('2d');
-    const imgData = ctx.createImageData(w, h);
-    for (let i = 0; i < w * h; i++) {
-      const v = binary[i] ? 255 : 0;
-      imgData.data[i*4] = imgData.data[i*4+1] = imgData.data[i*4+2] = v;
-      imgData.data[i*4+3] = 255;
-    }
-    ctx.putImageData(imgData, 0, 0);
+    const ctx = this._renderBinary(binary);
     ctx.strokeStyle = '#00ff88'; ctx.lineWidth = 1;
     for (const c of this._contours) {
       if (!c.points.length) continue;
@@ -197,6 +194,44 @@ class ImageToGcodePluginUI {
       ctx.closePath(); ctx.stroke();
     }
     this._setStatus(`${this._contours.length} contour(s) found.`);
+    this._updateOverlay();
+  }
+
+  // ── Overlay ──────────────────────────────────────────────────────────────────
+
+  _updateOverlay() {
+    const cThresh = document.getElementById('itgCanvasThresh');
+    if (!cThresh || !this._img) return;
+    const overlays = window.EnderTrack?.Overlays;
+    if (!overlays) return;
+
+    const widthMm  = parseFloat(document.getElementById('itgWidthMm').value) || 50;
+    const heightMm = widthMm * (this._img.height / this._img.width);
+    const dataUrl  = cThresh.toDataURL('image/png');
+
+    if (this._overlayId != null) {
+      const g = overlays._activeGroup();
+      const o = g?.overlays.find(o => o.id === this._overlayId);
+      if (o) {
+        o.img = new Image();
+        o.img.src = dataUrl;
+        o.width  = widthMm;
+        o.height = heightMm;
+        overlays.save();
+        window.EnderTrack.Canvas?.requestRender?.();
+        return;
+      }
+    }
+
+    // First time: create overlay at current stage position
+    const pos = window.EnderTrack?.State?.get()?.pos || { x: 0, y: 0 };
+    overlays.add('img2gcode', dataUrl);
+    const g    = overlays._activeGroup();
+    const last = g?.overlays[g.overlays.length - 1];
+    if (last) {
+      this._overlayId = last.id;
+      overlays.update(last.id, { x: pos.x, y: pos.y, width: widthMm, height: heightMm, opacity: 0.7 });
+    }
   }
 
   // ── Contour finder ───────────────────────────────────────────────────────────
@@ -256,12 +291,13 @@ class ImageToGcodePluginUI {
     return Math.hypot(p.x-(a.x+t*dx), p.y-(a.y+t*dy));
   }
 
-  // ── Generate ─────────────────────────────────────────────────────────────────
+  // ── Generate G-code ──────────────────────────────────────────────────────────
 
   _generate() {
     if (!this._contours.length) { this._setStatus('No contours.'); return; }
-    const scale = parseFloat(document.getElementById('itgScale').value) || 0.1;
-    const lines = [];
+    const widthMm = parseFloat(document.getElementById('itgWidthMm').value) || 50;
+    const scale   = widthMm / this._img.width;
+    const lines   = [];
     for (const c of this._contours) {
       if (!c.points.length) continue;
       lines.push({ type:'move', x:c.points[0].x*scale, y:c.points[0].y*scale });
