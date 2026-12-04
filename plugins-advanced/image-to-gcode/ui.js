@@ -2,119 +2,100 @@
 
 class ImageToGcodePluginUI {
   constructor(manifest, bridge) {
-    this.manifest  = manifest;
-    this.bridge    = bridge;
-    this._tabId    = 'imageToGcode';
-    this._img      = null;
-    this._contours = [];
+    this.manifest    = manifest;
+    this.bridge      = bridge;
+    this._img        = null;
+    this._contours   = [];
     this._gcodeLines = [];
+    this._els        = [];
   }
 
   init() {
-    const tabs = window.EnderTrack?.Tabs;
-    if (!tabs) return;
-
-    // Create button + panel
-    const btn = document.createElement('button');
-    btn.id = `${this._tabId}Tab`;
-    btn.className = 'tab-btn';
-    btn.textContent = '✏️ Img→G';
-    btn.onclick = () => tabs.switchTab(this._tabId);
-
-    const panel = document.createElement('div');
-    panel.id = `${this._tabId}TabContent`;
-    panel.className = 'tab-panel';
-    panel.innerHTML = this._html();
-
-    // Insert into DOM
-    document.querySelector('.tab-system').appendChild(btn);
-    document.querySelector('.tab-content').appendChild(panel);
-
-    // Register in Tabs internal map so switchTab works
-    tabs.pluginTabs.set(this._tabId, {
-      id: this._tabId, name: 'Img→G', icon: '✏️', type: 'plugin',
-      element: btn, content: panel, isActive: false
-    });
-
-    this._bind(panel);
+    this._injectAutomation();
+    this._injectNav();
   }
 
   destroy() {
-    const tabs = window.EnderTrack?.Tabs;
-    if (tabs) {
-      tabs.pluginTabs.delete(this._tabId);
-      tabs.switchTab('navigation');
-    }
-    document.getElementById(`${this._tabId}Tab`)?.remove();
-    document.getElementById(`${this._tabId}TabContent`)?.remove();
+    this._els.forEach(el => el.remove());
+    this._els = [];
   }
 
-  // ── HTML ────────────────────────────────────────────────────────────────────
+  // ── Automation panel : image + threshold + params + generate ────────────────
 
-  _html() {
-    return `
-      <div style="padding:8px; display:flex; flex-direction:column; gap:8px;">
+  _injectAutomation() {
+    const zone = document.getElementById('automationPluginZone');
+    if (!zone) return;
 
-        <!-- Drop zone -->
-        <div id="itgDrop" style="border:2px dashed var(--border); border-radius:6px; padding:16px; text-align:center; color:var(--text-general); font-size:11px; cursor:pointer;">
-          Drop image or click to browse
-          <input type="file" id="itgFile" accept="image/*" style="display:none;">
-        </div>
+    const div = document.createElement('div');
+    div.style.cssText = 'display:flex; flex-direction:column; gap:6px; padding:6px 0;';
+    div.innerHTML = `
+      <div style="font-size:9px; text-transform:uppercase; letter-spacing:1px; color:#666; border-bottom:1px solid #333; padding-bottom:4px;">✏️ Image to G-code</div>
 
-        <!-- Canvases -->
-        <div style="display:flex; gap:6px;">
-          <div style="flex:1;">
-            <div style="font-size:9px; color:var(--text-general); margin-bottom:2px;">Original</div>
-            <canvas id="itgCanvasOrig" style="width:100%; background:#111; border-radius:4px; display:block;"></canvas>
-          </div>
-          <div style="flex:1;">
-            <div style="font-size:9px; color:var(--text-general); margin-bottom:2px;">Threshold + Contours</div>
-            <canvas id="itgCanvasThresh" style="width:100%; background:#111; border-radius:4px; display:block;"></canvas>
-          </div>
-        </div>
+      <div id="itgDrop" style="border:2px dashed var(--border); border-radius:5px; padding:10px; text-align:center; color:var(--text-general); font-size:11px; cursor:pointer;">
+        Drop image or click to browse
+        <input type="file" id="itgFile" accept="image/*" style="display:none;">
+      </div>
 
-        <!-- Threshold -->
-        <div class="input-group">
-          <label>Threshold <span id="itgThreshVal" style="color:var(--coordinates-color);">128</span></label>
-          <input type="range" id="itgThresh" min="0" max="255" value="128" style="width:100%;">
-        </div>
+      <div style="display:flex; gap:4px;">
+        <canvas id="itgCanvasOrig"   style="flex:1; width:50%; background:#111; border-radius:3px; display:block;"></canvas>
+        <canvas id="itgCanvasThresh" style="flex:1; width:50%; background:#111; border-radius:3px; display:block;"></canvas>
+      </div>
 
-        <!-- Parameters grid -->
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-          <div class="input-group"><label>Scale (mm/px)</label><input type="number" id="itgScale" value="0.1" step="0.01" min="0.001"></div>
-          <div class="input-group"><label>Min area (px²)</label><input type="number" id="itgMinArea" value="50" min="1"></div>
-          <div class="input-group"><label>Z pen down (mm)</label><input type="number" id="itgZDown" value="0" step="0.1"></div>
-          <div class="input-group"><label>Z pen up (mm)</label><input type="number" id="itgZUp" value="2" step="0.1"></div>
-          <div class="input-group"><label>Feedrate (mm/min)</label><input type="number" id="itgFeed" value="3000" step="100" min="100"></div>
-          <div class="input-group"><label>Z feedrate (mm/min)</label><input type="number" id="itgZFeed" value="500" step="100" min="100"></div>
-          <div class="input-group"><label>Contour approx ε</label><input type="number" id="itgEpsilon" value="1.5" step="0.5" min="0"></div>
-        </div>
+      <div class="input-group">
+        <label>Threshold <span id="itgThreshVal" style="color:var(--coordinates-color);">128</span></label>
+        <input type="range" id="itgThresh" min="0" max="255" value="128" style="width:100%;">
+      </div>
 
-        <!-- Action buttons -->
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button id="itgBtnZero"     class="action-btn">📍 Set Zero XY</button>
-          <button id="itgBtnGenerate" class="action-btn primary" disabled>⚙️ Generate</button>
-          <button id="itgBtnRun"      class="action-btn primary" disabled>▶ Run</button>
-          <button id="itgBtnPause"    class="action-btn" disabled>⏸ Pause</button>
-          <button id="itgBtnResume"   class="action-btn" disabled style="display:none;">▶ Resume</button>
-          <button id="itgBtnStop"     class="action-btn" disabled style="background:#c0392b;color:#fff;">■ Stop</button>
-        </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
+        <div class="input-group"><label>Scale (mm/px)</label><input type="number" id="itgScale" value="0.1" step="0.01" min="0.001"></div>
+        <div class="input-group"><label>Min area (px²)</label><input type="number" id="itgMinArea" value="50" min="1"></div>
+        <div class="input-group"><label>Z down (mm)</label><input type="number" id="itgZDown" value="0" step="0.1"></div>
+        <div class="input-group"><label>Z up (mm)</label><input type="number" id="itgZUp" value="2" step="0.1"></div>
+        <div class="input-group"><label>Feed (mm/min)</label><input type="number" id="itgFeed" value="3000" step="100" min="100"></div>
+        <div class="input-group"><label>Z feed (mm/min)</label><input type="number" id="itgZFeed" value="500" step="100" min="100"></div>
+        <div class="input-group"><label>Approx ε</label><input type="number" id="itgEpsilon" value="1.5" step="0.5" min="0"></div>
+      </div>
 
-        <!-- Status + progress -->
-        <div style="display:flex; align-items:center; gap:6px;">
-          <div id="itgStatus" style="flex:1; font-size:10px; font-family:monospace; color:var(--coordinates-color); padding:4px 6px; background:var(--app-bg); border-radius:4px; min-height:18px;">Ready.</div>
-          <div style="width:80px; background:var(--app-bg); border-radius:4px; height:6px; overflow:hidden;">
-            <div id="itgProgress" style="height:100%; width:0%; background:var(--text-selected); transition:width 0.2s;"></div>
-          </div>
-          <span id="itgProgressTxt" style="font-size:10px; color:var(--text-general); width:28px;">0%</span>
-        </div>
-
-      </div>`;
+      <button id="itgBtnGenerate" class="action-btn primary" disabled>⚙️ Generate G-code</button>
+      <div id="itgStatus" style="font-size:10px; font-family:monospace; color:var(--coordinates-color); padding:3px 5px; background:var(--app-bg); border-radius:3px;">Ready.</div>
+    `;
+    zone.appendChild(div);
+    this._els.push(div);
+    this._bindAutomation(div);
   }
 
-  // ── Events ──────────────────────────────────────────────────────────────────
+  // ── Nav panel : Set Zero + Run/Pause/Stop + progress ───────────────────────
 
-  _bind(root) {
+  _injectNav() {
+    const zone = document.getElementById('navPluginZone');
+    if (!zone) return;
+
+    const div = document.createElement('div');
+    div.style.cssText = 'display:flex; flex-direction:column; gap:4px; padding:4px 0;';
+    div.innerHTML = `
+      <div style="font-size:9px; text-transform:uppercase; letter-spacing:1px; color:#666; border-bottom:1px solid #333; padding-bottom:4px;">✏️ Image to G-code</div>
+      <div style="display:flex; gap:4px; flex-wrap:wrap;">
+        <button id="itgBtnZero"   class="action-btn">📍 Set Zero XY</button>
+        <button id="itgBtnRun"    class="action-btn primary" disabled>▶ Run</button>
+        <button id="itgBtnPause"  class="action-btn" disabled>⏸</button>
+        <button id="itgBtnResume" class="action-btn" disabled style="display:none;">▶</button>
+        <button id="itgBtnStop"   class="action-btn" disabled style="background:#c0392b;color:#fff;">■</button>
+      </div>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <div style="flex:1; background:var(--app-bg); border-radius:3px; height:5px; overflow:hidden;">
+          <div id="itgProgress" style="height:100%; width:0%; background:var(--text-selected); transition:width 0.2s;"></div>
+        </div>
+        <span id="itgProgressTxt" style="font-size:10px; color:var(--text-general); width:28px;">0%</span>
+      </div>
+    `;
+    zone.appendChild(div);
+    this._els.push(div);
+    this._bindNav(div);
+  }
+
+  // ── Bind automation ─────────────────────────────────────────────────────────
+
+  _bindAutomation(root) {
     const drop = root.querySelector('#itgDrop');
     const file = root.querySelector('#itgFile');
     drop.onclick = () => file.click();
@@ -127,13 +108,17 @@ class ImageToGcodePluginUI {
     slider.oninput = () => { root.querySelector('#itgThreshVal').textContent = slider.value; if (this._img) this._updatePreview(); };
     root.querySelector('#itgEpsilon').oninput = () => { if (this._img) this._updatePreview(); };
     root.querySelector('#itgMinArea').oninput  = () => { if (this._img) this._updatePreview(); };
+    root.querySelector('#itgBtnGenerate').onclick = () => this._generate();
+  }
 
-    root.querySelector('#itgBtnZero').onclick     = () => this._setZero();
-    root.querySelector('#itgBtnGenerate').onclick  = () => this._generate();
-    root.querySelector('#itgBtnRun').onclick       = () => this._run();
-    root.querySelector('#itgBtnPause').onclick     = () => this._pause();
-    root.querySelector('#itgBtnResume').onclick    = () => this._resume();
-    root.querySelector('#itgBtnStop').onclick      = () => this._stop();
+  // ── Bind nav ────────────────────────────────────────────────────────────────
+
+  _bindNav(root) {
+    root.querySelector('#itgBtnZero').onclick   = () => this._setZero();
+    root.querySelector('#itgBtnRun').onclick     = () => this._run();
+    root.querySelector('#itgBtnPause').onclick   = () => this._pause();
+    root.querySelector('#itgBtnResume').onclick  = () => this._resume();
+    root.querySelector('#itgBtnStop').onclick    = () => this._stop();
   }
 
   // ── Image loading ────────────────────────────────────────────────────────────
@@ -159,7 +144,7 @@ class ImageToGcodePluginUI {
     reader.readAsDataURL(file);
   }
 
-  // ── Threshold + contour preview ──────────────────────────────────────────────
+  // ── Preview ──────────────────────────────────────────────────────────────────
 
   _updatePreview() {
     const thresh  = parseInt(document.getElementById('itgThresh').value);
@@ -168,9 +153,8 @@ class ImageToGcodePluginUI {
     const { data, width: w, height: h } = this._img;
 
     const binary = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      binary[i] = (0.299 * data[i*4] + 0.587 * data[i*4+1] + 0.114 * data[i*4+2]) < thresh ? 1 : 0;
-    }
+    for (let i = 0; i < w * h; i++)
+      binary[i] = (0.299*data[i*4] + 0.587*data[i*4+1] + 0.114*data[i*4+2]) < thresh ? 1 : 0;
 
     this._contours = this._findContours(binary, w, h, minArea, epsilon);
 
@@ -199,25 +183,25 @@ class ImageToGcodePluginUI {
     const visited = new Uint8Array(w * h);
     const contours = [];
     const n8 = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const idx = y * w + x;
+    for (let y = 1; y < h-1; y++) {
+      for (let x = 1; x < w-1; x++) {
+        const idx = y*w+x;
         if (!binary[idx] || visited[idx]) continue;
         let isBorder = false;
-        for (const [dy, dx] of n8) { if (!binary[(y+dy)*w+(x+dx)]) { isBorder = true; break; } }
+        for (const [dy,dx] of n8) { if (!binary[(y+dy)*w+(x+dx)]) { isBorder=true; break; } }
         if (!isBorder) continue;
-        const pts = []; const stack = [[x, y]];
+        const pts = []; const stack = [[x,y]];
         while (stack.length) {
-          const [cx, cy] = stack.pop(); const ci = cy*w+cx;
-          if (visited[ci]) continue; visited[ci] = 1; pts.push({x:cx, y:cy});
-          for (const [dy, dx] of n8) {
-            const nx = cx+dx, ny = cy+dy;
+          const [cx,cy] = stack.pop(); const ci = cy*w+cx;
+          if (visited[ci]) continue; visited[ci]=1; pts.push({x:cx,y:cy});
+          for (const [dy,dx] of n8) {
+            const nx=cx+dx, ny=cy+dy;
             if (nx<0||ny<0||nx>=w||ny>=h) continue;
-            const ni = ny*w+nx;
+            const ni=ny*w+nx;
             if (!visited[ni] && binary[ni]) {
-              let nb = false;
+              let nb=false;
               for (const [dy2,dx2] of n8) { if (!binary[(ny+dy2)*w+(nx+dx2)]) { nb=true; break; } }
-              if (nb) stack.push([nx, ny]);
+              if (nb) stack.push([nx,ny]);
             }
           }
         }
@@ -230,24 +214,23 @@ class ImageToGcodePluginUI {
 
   _douglasPeucker(pts, epsilon) {
     if (pts.length <= 2) return pts;
-    let maxDist = 0, maxIdx = 0;
-    const p1 = pts[0], p2 = pts[pts.length-1];
-    for (let i = 1; i < pts.length-1; i++) {
-      const d = this._ptLineDist(pts[i], p1, p2);
-      if (d > maxDist) { maxDist = d; maxIdx = i; }
+    let maxDist=0, maxIdx=0;
+    const p1=pts[0], p2=pts[pts.length-1];
+    for (let i=1; i<pts.length-1; i++) {
+      const d=this._ptLineDist(pts[i],p1,p2);
+      if (d>maxDist) { maxDist=d; maxIdx=i; }
     }
     if (maxDist > epsilon) {
-      const l = this._douglasPeucker(pts.slice(0, maxIdx+1), epsilon);
-      const r = this._douglasPeucker(pts.slice(maxIdx), epsilon);
-      return [...l.slice(0,-1), ...r];
+      return [...this._douglasPeucker(pts.slice(0,maxIdx+1),epsilon).slice(0,-1),
+              ...this._douglasPeucker(pts.slice(maxIdx),epsilon)];
     }
     return [p1, p2];
   }
 
   _ptLineDist(p, a, b) {
-    const dx = b.x-a.x, dy = b.y-a.y;
+    const dx=b.x-a.x, dy=b.y-a.y;
     if (!dx && !dy) return Math.hypot(p.x-a.x, p.y-a.y);
-    const t = ((p.x-a.x)*dx + (p.y-a.y)*dy) / (dx*dx+dy*dy);
+    const t=((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy);
     return Math.hypot(p.x-(a.x+t*dx), p.y-(a.y+t*dy));
   }
 
@@ -259,9 +242,9 @@ class ImageToGcodePluginUI {
     const lines = [];
     for (const c of this._contours) {
       if (!c.points.length) continue;
-      lines.push({ type: 'move', x: c.points[0].x * scale, y: c.points[0].y * scale });
-      for (const pt of c.points) lines.push({ type: 'draw', x: pt.x * scale, y: pt.y * scale });
-      lines.push({ type: 'draw', x: c.points[0].x * scale, y: c.points[0].y * scale });
+      lines.push({ type:'move', x:c.points[0].x*scale, y:c.points[0].y*scale });
+      for (const pt of c.points) lines.push({ type:'draw', x:pt.x*scale, y:pt.y*scale });
+      lines.push({ type:'draw', x:c.points[0].x*scale, y:c.points[0].y*scale });
     }
     this._gcodeLines = lines;
     document.getElementById('itgBtnRun').disabled = false;
@@ -277,12 +260,13 @@ class ImageToGcodePluginUI {
 
   async _run() {
     if (!this._gcodeLines.length) { this._setStatus('Generate first.'); return; }
-    const zDown = parseFloat(document.getElementById('itgZDown').value);
-    const zUp   = parseFloat(document.getElementById('itgZUp').value);
-    const feed  = parseFloat(document.getElementById('itgFeed').value);
-    const zFeed = parseFloat(document.getElementById('itgZFeed').value);
     this._setBtns('running'); this._setProgress(0);
-    await this.bridge.runGcode(this._gcodeLines, zDown, zUp, feed, zFeed,
+    await this.bridge.runGcode(
+      this._gcodeLines,
+      parseFloat(document.getElementById('itgZDown').value),
+      parseFloat(document.getElementById('itgZUp').value),
+      parseFloat(document.getElementById('itgFeed').value),
+      parseFloat(document.getElementById('itgZFeed').value),
       (pct) => this._setProgress(pct),
       (msg) => this._setStatus(msg)
     );
@@ -293,29 +277,29 @@ class ImageToGcodePluginUI {
   _resume() { this.bridge.resume(); this._setBtns('running'); }
   _stop()   { this.bridge.stop();   this._setStatus('Stopping…'); }
 
-  // ── UI helpers ───────────────────────────────────────────────────────────────
+  // ── Helpers ──────────────────────────────────────────────────────────────────
 
   _setStatus(msg) { const el = document.getElementById('itgStatus'); if (el) el.textContent = msg; }
 
   _setProgress(pct) {
     const bar = document.getElementById('itgProgress');
     const txt = document.getElementById('itgProgressTxt');
-    if (bar) bar.style.width = pct + '%';
-    if (txt) txt.textContent = pct + '%';
+    if (bar) bar.style.width = pct+'%';
+    if (txt) txt.textContent = pct+'%';
   }
 
   _setBtns(state) {
-    const run = document.getElementById('itgBtnRun'), pause = document.getElementById('itgBtnPause');
-    const resume = document.getElementById('itgBtnResume'), stop = document.getElementById('itgBtnStop');
-    const gen = document.getElementById('itgBtnGenerate');
-    if (state === 'running') {
-      run.disabled = gen.disabled = true; stop.disabled = false;
-      pause.disabled = false; pause.style.display = ''; resume.style.display = 'none';
-    } else if (state === 'paused') {
-      pause.style.display = 'none'; resume.style.display = ''; resume.disabled = false;
+    const run=document.getElementById('itgBtnRun'), pause=document.getElementById('itgBtnPause');
+    const resume=document.getElementById('itgBtnResume'), stop=document.getElementById('itgBtnStop');
+    const gen=document.getElementById('itgBtnGenerate');
+    if (state==='running') {
+      run.disabled=gen.disabled=true; stop.disabled=false;
+      pause.disabled=false; pause.style.display=''; resume.style.display='none';
+    } else if (state==='paused') {
+      pause.style.display='none'; resume.style.display=''; resume.disabled=false;
     } else {
-      run.disabled = !this._gcodeLines.length; gen.disabled = !this._img;
-      pause.disabled = stop.disabled = true; resume.style.display = 'none'; pause.style.display = '';
+      run.disabled=!this._gcodeLines.length; gen.disabled=!this._img;
+      pause.disabled=stop.disabled=true; resume.style.display='none'; pause.style.display='';
     }
   }
 }
