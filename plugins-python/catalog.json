@@ -38,5 +38,15 @@
     "folder": "enderhuman",
     "main": "enderhuman.py",
     "files": ["enderhuman.py"]
+  },
+  {
+    "id": "autofocus",
+    "name": "Autofocus",
+    "version": "2.0.0",
+    "description": "Unified autofocus — Linear, Hill-Climbing, Brent, FFT",
+    "author": "Hugo Le Guenno",
+    "folder": "autofocus",
+    "main": "autofocus.py",
+    "files": ["autofocus.py"]
   }
 ]
