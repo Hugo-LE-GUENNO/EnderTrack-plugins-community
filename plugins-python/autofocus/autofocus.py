@@ -8,7 +8,7 @@ import time
 import threading
 
 NAME        = "Autofocus"
-VERSION     = "2.2.1"
+VERSION     = "2.3.0"
 DESCRIPTION = "Unified autofocus — Linear, Hill-Climbing, Brent, FFT"
 
 _stop_flag = threading.Event()
@@ -30,6 +30,7 @@ SECTIONS = {
             {"type": "slider", "id": "range",     "label": "Range (mm)",  "min": 0.1,  "max": 20.0, "default": 2.0,  "step": 0.1},
             {"type": "slider", "id": "n_steps",   "label": "N steps",     "min": 2,    "max": 500,  "default": 20,   "step": 1},
             {"type": "slider", "id": "settle_ms", "label": "Settle (ms)", "min": 50,   "max": 2000, "default": 200,  "step": 50},
+            {"type": "slider", "id": "fine_focus", "label": "Fine focus (0.4mm @ 0.01mm step)", "min": 0, "max": 1, "default": 1, "step": 1},
         ]
     },
     "navigation": {
@@ -63,7 +64,8 @@ SCENARIO_ACTIONS = [
             ], 'default': 'center'},
             {'id': 'range',     'label': 'Range (mm)',  'type': 'number', 'default': 2.0, 'min': 0.1, 'max': 20.0},
             {'id': 'n_steps',   'label': 'N steps',     'type': 'number', 'default': 20,  'min': 2,   'max': 500},
-            {'id': 'settle_ms', 'label': 'Settle (ms)', 'type': 'number', 'default': 200, 'min': 50,  'max': 2000},
+            {'id': 'settle_ms',  'label': 'Settle (ms)', 'type': 'number', 'default': 200, 'min': 50,  'max': 2000},
+            {'id': 'fine_focus', 'label': 'Fine focus',  'type': 'checkbox', 'default': True},
         ]
     }
 ]
@@ -251,6 +253,17 @@ def run(ctx, params):
     if _stopped():
         ctx.update_output('status', f'Stopped at z={best_z:.3f}mm')
         return {'success': False, 'best_z': best_z}
+
+    # Fine focus — linear 0.4mm @ 0.01mm around best_z
+    fine_focus = int(params.get('fine_focus', 1))
+    if fine_focus and not _stopped():
+        ctx.log(f'Fine focus around z={best_z:.3f}mm', level='info')
+        fine_step = 0.02
+        fine_range = 0.4
+        fz_start = round(best_z - fine_range/2, 4)
+        fz_end   = round(best_z + fine_range/2, 4)
+        best_z, best_score, fine_detail = _linear(ctx, picam, _score_lap, stage, x0, y0, fz_start, fz_end, fine_step, settle_ms)
+        detail += f' + fine({fine_detail})'
 
     ctx.log(f'AF done -> z={best_z:.3f}mm score={best_score:.1f} ({detail})', level='ok')
     ctx.update_output('status', f'z={best_z:.3f}mm  score={best_score:.1f}  [{method}]  step={step:.3f}mm')
