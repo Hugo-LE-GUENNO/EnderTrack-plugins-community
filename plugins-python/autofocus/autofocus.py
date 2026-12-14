@@ -5,34 +5,41 @@ Unified autofocus plugin — Linear, Hill-Climbing, Brent, FFT.
 
 import numpy as np
 import time
+import threading
 
 NAME        = "Autofocus"
-VERSION     = "2.0.0"
+VERSION     = "2.1.0"
 DESCRIPTION = "Unified autofocus — Linear, Hill-Climbing, Brent, FFT"
+
+_stop_flag = threading.Event()
 
 SECTIONS = {
     "navigation": {
         "inputs": [
-            {"type": "dropdown", "id": "method", "label": "Method", "options": [
-                {"value": "linear",       "label": "Linear scan"},
-                {"value": "hill",         "label": "Hill-Climbing"},
-                {"value": "brent",        "label": "Brent"},
-                {"value": "fft",          "label": "FFT"},
-            ], "default": "linear"},
-            {"type": "dropdown", "id": "scan_dir", "label": "Scan start", "options": [
-                {"value": "center",         "label": "Z current = center"},
-                {"value": "from_here_up",   "label": "Z current = start (up)"},
-                {"value": "from_here_down", "label": "Z current = start (down)"},
-                {"value": "above_down",     "label": "Z current = end (top→down)"},
-            ], "default": "center"},
-            {"type": "slider", "id": "range",     "label": "Range (mm)",  "min": 0.1, "max": 20.0, "default": 2.0,  "step": 0.1},
-            {"type": "number", "id": "step_mm",   "label": "Step (mm)",   "min": 0.001, "max": 2.0, "default": 0.1, "step": 0.001},
-            {"type": "slider", "id": "settle_ms", "label": "Settle (ms)", "min": 50, "max": 1000, "default": 200, "step": 50},
-            {"type": "button", "label": "Autofocus", "action": "run", "style": "primary"},
+            {"type": "slider", "id": "range",   "label": "Range (mm)", "min": 0.1, "max": 20.0, "default": 2.0, "step": 0.1},
+            {"type": "number", "id": "n_steps", "label": "N steps",    "min": 2,   "max": 500,  "default": 20,  "step": 1},
+            {"type": "button", "label": "▶ Run",  "action": "run",  "style": "primary"},
+            {"type": "button", "label": "■ Stop", "action": "stop", "style": "danger"},
         ],
         "outputs": [
             {"type": "text",  "id": "status", "label": "Status"},
             {"type": "graph", "id": "curve",  "label": "Focus curve", "xlabel": "Z (mm)", "ylabel": "Score"},
+        ]
+    },
+    "config": {
+        "inputs": [
+            {"type": "dropdown", "id": "method", "label": "Method", "options": [
+                {"value": "linear", "label": "Linear scan"},
+                {"value": "hill",   "label": "Hill-Climbing"},
+                {"value": "brent",  "label": "Brent"},
+                {"value": "fft",    "label": "FFT"},
+            ], "default": "linear"},
+            {"type": "dropdown", "id": "z0_role", "label": "Z current is", "options": [
+                {"value": "center", "label": "Center of range"},
+                {"value": "min",    "label": "Min (scan ↑)"},
+                {"value": "max",    "label": "Max (scan ↓)"},
+            ], "default": "center"},
+            {"type": "number", "id": "settle_ms", "label": "Settle (ms)", "min": 50, "max": 2000, "default": 200, "step": 50},
         ]
     }
 }
@@ -43,137 +50,170 @@ SCENARIO_ACTIONS = [
         'label': 'Autofocus',
         'timeout_ms': 180000,
         'params': [
-            {'id': 'method',    'label': 'Method',     'type': 'select', 'options': [
+            {'id': 'method',    'label': 'Method', 'type': 'select', 'options': [
                 {'value': 'linear', 'label': 'Linear scan'},
                 {'value': 'hill',   'label': 'Hill-Climbing'},
                 {'value': 'brent',  'label': 'Brent'},
                 {'value': 'fft',    'label': 'FFT'},
             ], 'default': 'linear'},
-            {'id': 'scan_dir',  'label': 'Scan start', 'type': 'select', 'options': [
-                {'value': 'center',         'label': 'Z current = center'},
-                {'value': 'from_here_up',   'label': 'Z current = start (up)'},
-                {'value': 'from_here_down', 'label': 'Z current = start (down)'},
-                {'value': 'above_down',     'label': 'Z current = end (top→down)'},
+            {'id': 'z0_role',   'label': 'Z current is', 'type': 'select', 'options': [
+                {'value': 'center', 'label': 'Center of range'},
+                {'value': 'min',    'label': 'Min (scan ↑)'},
+                {'value': 'max',    'label': 'Max (scan ↓)'},
             ], 'default': 'center'},
-            {'id': 'range',     'label': 'Range (mm)',  'type': 'number', 'default': 2.0, 'min': 0.1, 'max': 20.0},
-            {'id': 'step_mm',   'label': 'Step (mm)',   'type': 'number', 'default': 0.1, 'min': 0.001, 'max': 2.0, 'step': 0.001},
-            {'id': 'settle_ms', 'label': 'Settle (ms)', 'type': 'number', 'default': 200, 'min': 50, 'max': 1000},
+            {'id': 'range',     'label': 'Range (mm)', 'type': 'number', 'default': 2.0,  'min': 0.1, 'max': 20.0},
+            {'id': 'n_steps',   'label': 'N steps',    'type': 'number', 'default': 20,   'min': 2,   'max': 500},
+            {'id': 'settle_ms', 'label': 'Settle (ms)','type': 'number', 'default': 200,  'min': 50,  'max': 2000},
         ]
     }
 ]
 
 
-# ── Shared helpers ────────────────────────────────────────────────────────────
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _score_lap(picam, n=2):
-    scores = []
-    for _ in range(n):
-        arr  = picam.capture_array("main")
-        gray = (0.299*arr[:,:,0] + 0.587*arr[:,:,1] + 0.114*arr[:,:,2]).astype(np.float32)
-        lap = (-4*gray[1:-1,1:-1] + gray[:-2,1:-1] + gray[2:,1:-1]
-               + gray[1:-1,:-2] + gray[1:-1,2:])
-        scores.append(float(lap.var()))
-    return float(np.median(scores))
+def _score_lap(picam):
+    arr  = picam.capture_array("main")
+    gray = (0.299*arr[:,:,0] + 0.587*arr[:,:,1] + 0.114*arr[:,:,2]).astype(np.float32)
+    lap  = (-4*gray[1:-1,1:-1] + gray[:-2,1:-1] + gray[2:,1:-1]
+            + gray[1:-1,:-2] + gray[1:-1,2:])
+    return float(lap.var())
 
 
-def _score_fft(picam, r_split=0.20, n=2):
-    scores = []
-    for _ in range(n):
-        arr  = picam.capture_array("main")
-        gray = (0.299*arr[::4,::4,0] + 0.587*arr[::4,::4,1] + 0.114*arr[::4,::4,2]).astype(np.float32)
-        h, w = gray.shape
-        spec = np.abs(np.fft.fftshift(np.fft.fft2(gray))) ** 2
-        cy, cx = h//2, w//2
-        r = np.sqrt(((np.ogrid[:h][0]-cy)/cy)**2 + ((np.ogrid[:w][0]-cx)/cx)**2)
-        # broadcast manually
-        yr = np.arange(h); xr = np.arange(w)
-        rr = np.sqrt(((yr[:,None]-cy)/cy)**2 + ((xr[None,:]-cx)/cx)**2)
-        total = spec.sum()
-        scores.append(float(spec[rr > r_split].sum() / total) if total > 1e-10 else 0.0)
-    return float(np.median(scores))
+def _score_fft(picam, r_split=0.20):
+    arr  = picam.capture_array("main")
+    gray = (0.299*arr[::4,::4,0] + 0.587*arr[::4,::4,1] + 0.114*arr[::4,::4,2]).astype(np.float32)
+    h, w = gray.shape
+    spec = np.abs(np.fft.fftshift(np.fft.fft2(gray))) ** 2
+    cy, cx = h//2, w//2
+    yr = np.arange(h); xr = np.arange(w)
+    rr = np.sqrt(((yr[:,None]-cy)/cy)**2 + ((xr[None,:]-cx)/cx)**2)
+    total = spec.sum()
+    return float(spec[rr > r_split].sum() / total) if total > 1e-10 else 0.0
 
 
-def _move(stage, x, y, z, settle_ms=200):
+def _move(stage, x, y, z, settle_ms):
     stage.move_absolute(x, y, round(z, 4), feedrate=3000)
     stage.finish_moves()
     time.sleep(settle_ms / 1000.0)
 
 
+def _stopped():
+    return _stop_flag.is_set()
+
+
 # ── Methods ───────────────────────────────────────────────────────────────────
 
-def _linear(ctx, picam, stage, x0, y0, z_start, z_end, step, settle_ms):
-    descending = z_end < z_start
-    if descending:
-        z_start, z_end = z_end, z_start  # normalize for loop, scan reversed
-    n_steps = max(1, int(abs(z_end - z_start) / step))
-    ctx.update_output('status', f'Linear: {n_steps} steps x {step:.3f}mm')
-    _move(stage, x0, y0, z_start if not descending else z_end, settle_ms * 2)  # extra settle at first point
+def _linear(ctx, score_fn, stage, x0, y0, z_start, z_end, step, settle_ms):
+    """Scan from z_start to z_end, step by step."""
+    n_steps = max(1, round(abs(z_end - z_start) / step))
+    direction = 1 if z_end >= z_start else -1
+    ctx.update_output('status', f'Linear: {n_steps} steps × {step:.3f}mm')
+
+    # Move to start with extra settle
+    _move(stage, x0, y0, z_start, settle_ms * 2)
     best_z, best_score = z_start, -1.0
-    z = z_start if not descending else z_end
-    z_stop = z_end if not descending else z_start
-    direction = 1 if not descending else -1
-    while (direction * (z - z_stop)) <= 1e-6:
-        s = _score_lap(picam)
-        ctx.update_graph('curve', z, s)
+    z = z_start
+
+    for _ in range(n_steps + 1):
+        if _stopped(): break
+        s = score_fn(ctx, z)
         if s > best_score: best_score, best_z = s, z
-        z = round(z + direction * step, 4)
-        if (direction * (z - z_stop)) <= 1e-6: _move(stage, x0, y0, z, settle_ms)
+        next_z = round(z + direction * step, 4)
+        if abs(next_z - z_start) > abs(z_end - z_start) + 1e-6: break
+        _move(stage, x0, y0, next_z, settle_ms)
+        z = next_z
+
     _move(stage, x0, y0, best_z, settle_ms)
     return best_z, best_score, f'{n_steps} steps'
 
 
-def _hill(ctx, picam, stage, x0, y0, z_start, z_end, step, settle_ms):
-    coarse_step = step * 8
-    ctx.update_output('status', 'Hill: coarse scan...')
+def _hill(ctx, score_fn, stage, x0, y0, z_start, z_end, step, settle_ms):
+    """Coarse linear scan then hill-climbing refinement."""
+    coarse_step = step * 5
+    n_coarse = max(2, round(abs(z_end - z_start) / coarse_step))
+    ctx.update_output('status', f'Hill: coarse {n_coarse} steps...')
+
     _move(stage, x0, y0, z_start, settle_ms * 2)
     coarse = []
     z = z_start
-    while z <= z_end + 1e-6:
-        s = _score_lap(picam)
+    direction = 1 if z_end >= z_start else -1
+
+    for _ in range(n_coarse + 1):
+        if _stopped(): break
+        s = score_fn(ctx, z)
         coarse.append((z, s))
-        ctx.update_graph('curve', z, s)
-        z = round(z + coarse_step, 4)
-        if z <= z_end + 1e-6: _move(stage, x0, y0, z, settle_ms)
-    best_z, _ = max(coarse, key=lambda p: p[1])
+        next_z = round(z + direction * coarse_step, 4)
+        if abs(next_z - z_start) > abs(z_end - z_start) + 1e-6: break
+        _move(stage, x0, y0, next_z, settle_ms)
+        z = next_z
+
+    if not coarse:
+        return z_start, 0.0, '0 steps'
+
+    best_z, best_score = max(coarse, key=lambda p: p[1])
     _move(stage, x0, y0, best_z, settle_ms)
-    cur = _score_lap(picam)
-    direction, n_rev, total = +1, 0, 0
-    while total < 60:
-        nz = round(best_z + direction * step, 4)
+    cur = score_fn(ctx, best_z)
+    ctx.update_output('status', 'Hill: fine climbing...')
+
+    hill_dir, n_rev, total = +1, 0, 0
+    cur_step = step
+    while total < 80 and not _stopped():
+        nz = round(best_z + hill_dir * cur_step, 4)
         _move(stage, x0, y0, nz, settle_ms)
-        ns = _score_lap(picam)
-        ctx.update_graph('curve', nz, ns)
+        ns = score_fn(ctx, nz)
         total += 1
-        if ns > cur: cur, best_z = ns, nz
+        if ns > cur:
+            cur, best_z = ns, nz
         else:
-            direction *= -1; step = round(step/2, 4); n_rev += 1
-            if step < 0.001: break
+            hill_dir *= -1
+            cur_step = round(cur_step / 2, 4)
+            n_rev += 1
+            if cur_step < 0.001: break
+
     _move(stage, x0, y0, best_z, settle_ms)
     return best_z, cur, f'{len(coarse)} coarse + {total} fine'
 
 
-def _brent(ctx, picam, stage, x0, y0, z_start, z_end, step, settle_ms):
-    tol = step / 3
-    ctx.update_output('status', 'Brent: coarse scan...')
+def _brent(ctx, score_fn, stage, x0, y0, z_start, z_end, step, settle_ms):
+    """Coarse scan then Brent refinement around best."""
+    n_coarse = max(2, round(abs(z_end - z_start) / step))
+    ctx.update_output('status', f'Brent: coarse {n_coarse} steps...')
+
     _move(stage, x0, y0, z_start, settle_ms * 2)
     coarse = []
     z = z_start
-    while z <= z_end + 1e-6:
-        s = _score_lap(picam)
-        coarse.append((z, s)); ctx.update_graph('curve', z, s)
-        z = round(z + step, 4)
-        if z <= z_end + 1e-6: _move(stage, x0, y0, z, settle_ms)
+    direction = 1 if z_end >= z_start else -1
+
+    for _ in range(n_coarse + 1):
+        if _stopped(): break
+        s = score_fn(ctx, z)
+        coarse.append((z, s))
+        next_z = round(z + direction * step, 4)
+        if abs(next_z - z_start) > abs(z_end - z_start) + 1e-6: break
+        _move(stage, x0, y0, next_z, settle_ms)
+        z = next_z
+
+    if not coarse:
+        return z_start, 0.0, '0 steps'
+
     best_i = max(range(len(coarse)), key=lambda i: coarse[i][1])
-    a = coarse[max(0, best_i-1)][0]; b = coarse[min(len(coarse)-1, best_i+1)][0]
-    if abs(b-a) < tol*2: a = coarse[best_i][0]-step; b = coarse[best_i][0]+step
-    ctx.update_output('status', f'Brent: refining [{a:.3f},{b:.3f}]...')
+    a = coarse[max(0, best_i-1)][0]
+    b = coarse[min(len(coarse)-1, best_i+1)][0]
+    if abs(b - a) < step: a -= step; b += step
+    ctx.update_output('status', f'Brent: refining [{a:.3f}, {b:.3f}]...')
+
+    tol = step / 4
     GOLD = 0.3819660112501051
-    def feval(z):
-        _move(stage, x0, y0, z, settle_ms); s = _score_lap(picam)
-        ctx.update_graph('curve', z, s); return -s
+
+    def feval(zz):
+        if _stopped(): return 0.0
+        _move(stage, x0, y0, zz, settle_ms)
+        return -score_fn(ctx, zz)
+
     x = w = v = a + GOLD*(b-a); fx = fw = fv = feval(x)
     d = e = 0.0; n_b = 0
     for _ in range(50):
+        if _stopped(): break
         mid = 0.5*(a+b); t1 = tol*abs(x)+1e-10; t2 = 2*t1
         if abs(x-mid) <= t2-0.5*(b-a): break
         use_p = False
@@ -194,60 +234,72 @@ def _brent(ctx, picam, stage, x0, y0, z_start, z_end, step, settle_ms):
             else: b=u
             if fu<=fw or w==x: v,fv=w,fw; w,fw=u,fu
             elif fu<=fv or v==x or v==w: v,fv=u,fu
+
     best_z = round(x, 4); best_score = -fx
     _move(stage, x0, y0, best_z, settle_ms)
     return best_z, best_score, f'{len(coarse)} coarse + {n_b} Brent'
 
 
-def _fft(ctx, picam, stage, x0, y0, z_start, z_end, step, settle_ms):
-    n_steps = max(1, int(abs(z_end - z_start) / step))
-    ctx.update_output('status', f'FFT: {n_steps} steps x {step:.3f}mm')
-    _move(stage, x0, y0, z_start, settle_ms * 2)
-    best_z, best_score = z_start, -1.0
-    z = z_start
-    while z <= z_end + 1e-6:
-        s = _score_fft(picam)
-        ctx.update_graph('curve', z, s)
-        if s > best_score: best_score, best_z = s, z
-        z = round(z + step, 4)
-        if z <= z_end + 1e-6: _move(stage, x0, y0, z, settle_ms)
-    _move(stage, x0, y0, best_z, settle_ms)
-    return best_z, best_score, f'{n_steps} steps'
 
 
-# ── Entry point ───────────────────────────────────────────────────────────────
+
+# ── Entry points ──────────────────────────────────────────────────────────────
+
+def stop(ctx, params):
+    _stop_flag.set()
+    ctx.update_output('status', 'Stopped.')
+    return {'success': True}
+
 
 def run(ctx, params):
+    _stop_flag.clear()
     stage = ctx.stage; cam = ctx.cam
     if not stage: ctx.update_output('status', 'Stage not connected'); return {'success': False}
     if not cam:   ctx.update_output('status', 'Camera not available'); return {'success': False}
     picam, _ = cam._get_picam()
     if not picam: ctx.update_output('status', 'Camera not started'); return {'success': False}
 
-    method    = params.get('method', 'linear')
-    scan_dir  = params.get('scan_dir', 'center')
-    rng       = float(params.get('range', 2.0))
-    step      = max(0.001, min(2.0, float(params.get('step_mm', 0.1) or 0.1)))
+    method    = params.get('method',    'linear')
+    z0_role   = params.get('z0_role',   'center')
+    rng       = float(params.get('range',     2.0))
+    n_steps   = max(2, int(params.get('n_steps', 20)))
     settle_ms = float(params.get('settle_ms', 200))
-    ctx.log(f'AF [{method}] range={rng}mm step={step:.3f}mm settle={settle_ms}ms dir={scan_dir}', level='info')
+    step      = round(rng / n_steps, 4)
 
     x0 = stage.position['X']; y0 = stage.position['Y']; z0 = stage.position['Z']
 
-    # Compute z_start / z_end from scan_dir
-    if scan_dir == 'from_here_up':
+    if z0_role == 'min':
         z_start, z_end = z0, round(z0 + rng, 4)
-    elif scan_dir == 'from_here_down':
+    elif z0_role == 'max':
         z_start, z_end = round(z0 - rng, 4), z0
-    elif scan_dir == 'above_down':
-        z_start, z_end = round(z0 + rng, 4), z0
     else:  # center
         z_start, z_end = round(z0 - rng/2, 4), round(z0 + rng/2, 4)
 
+    ctx.log(f'AF [{method}] z0={z0:.3f} range={rng}mm n={n_steps} step={step:.3f}mm settle={settle_ms}ms', level='info')
     ctx.reset_graph('curve')
 
-    fn = {'linear': _linear, 'hill': _hill, 'brent': _brent, 'fft': _fft}.get(method, _linear)
-    best_z, best_score, detail = fn(ctx, picam, stage, x0, y0, z_start, z_end, step, settle_ms)
+    # score_fn wraps lap metric + graph update
+    def score_fn(c, z):
+        s = _score_lap(picam)
+        c.update_graph('curve', z, s)
+        return s
 
-    ctx.log(f'AF [{method}] -> z={best_z:.3f} score={best_score:.2f} ({detail})', level='ok')
-    ctx.update_output('status', f'z={best_z:.3f}mm  [{method}]  ({detail})')
+    # fft score_fn
+    def score_fn_fft(c, z):
+        s = _score_fft(picam)
+        c.update_graph('curve', z, s)
+        return s
+
+    sf = score_fn_fft if method == 'fft' else score_fn
+
+    fn = {'linear': _linear, 'hill': _hill, 'brent': _brent, 'fft': _linear}.get(method, _linear)  # fft reuses _linear with sf=score_fn_fft
+    # fft reuses _linear loop but with fft score
+    best_z, best_score, detail = fn(ctx, sf, stage, x0, y0, z_start, z_end, step, settle_ms)
+
+    if _stopped():
+        ctx.update_output('status', f'Stopped at z={best_z:.3f}mm')
+        return {'success': False, 'best_z': best_z}
+
+    ctx.log(f'AF done → z={best_z:.3f}mm score={best_score:.1f} ({detail})', level='ok')
+    ctx.update_output('status', f'✓ z={best_z:.3f}mm  score={best_score:.1f}  [{method}]  step={step:.3f}mm')
     return {'success': True, 'best_z': best_z, 'score': best_score}

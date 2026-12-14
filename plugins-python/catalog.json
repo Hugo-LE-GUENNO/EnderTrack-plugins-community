@@ -42,7 +42,7 @@
   {
     "id": "autofocus",
     "name": "Autofocus",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Unified autofocus — Linear, Hill-Climbing, Brent, FFT",
     "author": "Hugo Le Guenno",
     "folder": "autofocus",
