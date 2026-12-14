@@ -8,7 +8,7 @@ import time
 import threading
 
 NAME        = "Autofocus"
-VERSION     = "2.2.0"
+VERSION     = "2.2.1"
 DESCRIPTION = "Unified autofocus — Linear, Hill-Climbing, Brent, FFT"
 
 _stop_flag = threading.Event()
@@ -16,13 +16,13 @@ _stop_flag = threading.Event()
 SECTIONS = {
     "settings": {
         "inputs": [
-            {"type": "select", "id": "method", "label": "Method", "options": [
+            {"type": "dropdown", "id": "method", "label": "Method", "options": [
                 {"value": "linear", "label": "Linear scan"},
                 {"value": "hill",   "label": "Hill-Climbing"},
                 {"value": "brent",  "label": "Brent"},
                 {"value": "fft",    "label": "FFT"},
             ], "default": "linear"},
-            {"type": "select", "id": "z0_role", "label": "Z current is", "options": [
+            {"type": "dropdown", "id": "z0_role", "label": "Z current is", "options": [
                 {"value": "center", "label": "Center of range"},
                 {"value": "min",    "label": "Min (scan up)"},
                 {"value": "max",    "label": "Max (scan down)"},
